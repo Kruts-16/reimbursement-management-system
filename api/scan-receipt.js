@@ -64,6 +64,8 @@ export default async function handler(req, res) {
     );
 
     const responseText = await veryfiResponse.text();
+    console.log("VERYFI STATUS:", veryfiResponse.status);
+console.log("VERYFI RESPONSE:", responseText);
 
     let result;
 
