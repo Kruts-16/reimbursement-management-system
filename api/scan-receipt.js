@@ -1,3 +1,4 @@
+
 export const config = {
   api: {
     bodyParser: {
@@ -5,6 +6,7 @@ export const config = {
     },
   },
 };
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({
@@ -56,18 +58,38 @@ export default async function handler(req, res) {
         },
         body: JSON.stringify({
           file_data: base64Data,
-          file_name: file_name,
+          file_name,
         }),
       }
     );
 
-    const result = await veryfiResponse.json();
+    const responseText = await veryfiResponse.text();
+
+    let result;
+
+    try {
+      result = JSON.parse(responseText);
+    } catch {
+      result = { message: responseText };
+    }
 
     if (!veryfiResponse.ok) {
-      console.error("Veryfi API error:", result);
+      console.error("Veryfi API error:", {
+        status: veryfiResponse.status,
+        response: result,
+      });
+
+      const errorMessage =
+        result.message ||
+        result.error ||
+        result.detail ||
+        result.description ||
+        (typeof result === "string" ? result : null) ||
+        "Veryfi could not process this receipt.";
 
       return res.status(veryfiResponse.status).json({
-        error: result.message || "Veryfi receipt scanning failed.",
+        error: String(errorMessage),
+        status: veryfiResponse.status,
       });
     }
 
