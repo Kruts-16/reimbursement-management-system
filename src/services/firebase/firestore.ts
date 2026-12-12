@@ -457,6 +457,7 @@ export async function approveManagerRequest(managerId: string) {
   });
 }
 
+
 export async function reassignGroupManager(
   groupId: string,
   newManagerId: string
@@ -494,17 +495,6 @@ export async function reassignGroupManager(
     managerProfile.companyId !== adminProfile.companyId
   ) {
     throw new Error("Please select a valid manager from your company.");
-  }
-
-  const groups = await getCompanyGroups(adminProfile.companyId);
-
-  const alreadyManagingAnotherGroup = groups.some(
-    (item: any) =>
-      item.id !== groupId && item.managerId === newManagerId
-  );
-
-  if (alreadyManagingAnotherGroup) {
-    throw new Error("This manager is already assigned to another group.");
   }
 
   await updateDoc(groupRef, {

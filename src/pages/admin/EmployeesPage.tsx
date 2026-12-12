@@ -106,10 +106,7 @@ function EmployeesPage() {
     (employee) => employee.role === "manager"
   );
 
-  const availableManagers = managers.filter(
-    (manager) =>
-      !groups.some((group) => group.managerId === manager.id)
-  );
+  const availableManagers = managers;
 
   const availableEmployees = employees.filter(
     (employee) =>
@@ -453,11 +450,11 @@ function EmployeesPage() {
                   ))}
                 </select>
 
-                {availableManagers.length === 0 && (
-                  <p className="text-xs text-gray-500">
-                    No unassigned managers available.
-                  </p>
-                )}
+               {availableManagers.length === 0 && (
+  <p className="text-xs text-gray-500">
+    No approved managers available. Approve a manager first.
+  </p>
+)}
               </div>
 
               <Button
