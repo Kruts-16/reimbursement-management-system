@@ -19,9 +19,9 @@ function SubmitExpensePage() {
 
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [ocrMessage, setOcrMessage] = useState("");
 
-  // Convert the selected file into a Base64 data URL.
   const readFileAsDataURL = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -39,7 +39,6 @@ function SubmitExpensePage() {
     });
   };
 
-  // Map Veryfi categories to Claimora categories.
   const mapCategory = (value: string): string => {
     const text = value.toLowerCase();
 
@@ -77,7 +76,6 @@ function SubmitExpensePage() {
     return "Other";
   };
 
-  // Scan receipt using our Vercel backend and Veryfi.
   const handleReceiptUpload = async (file: File) => {
     setReceiptFile(file);
     setScanning(true);
@@ -103,19 +101,15 @@ function SubmitExpensePage() {
 
       const responseText = await response.text();
 
-let result;
+      let result;
 
-try {
-  result = JSON.parse(responseText);
-} catch {
-  throw new Error(
-    `API returned an invalid response. Status: ${response.status}. Response: ${responseText.slice(0, 300) || "Empty response"}`
-  );
-}
-
-if (!response.ok) {
-  throw new Error(result.error || "Receipt scanning failed.");
-}
+      try {
+        result = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          `API returned an invalid response. Status: ${response.status}.`
+        );
+      }
 
       if (!response.ok) {
         throw new Error(result.error || "Receipt scanning failed.");
@@ -123,7 +117,6 @@ if (!response.ok) {
 
       const data = result.data;
 
-      // Extract information returned by Veryfi.
       const vendorName =
         data.vendor?.name ||
         data.vendor?.raw_name ||
@@ -143,10 +136,7 @@ if (!response.ok) {
         data.vendor?.category ||
         "";
 
-      // Automatically fill the form.
-      if (vendorName) {
-        setTitle(vendorName);
-      }
+      if (vendorName) setTitle(vendorName);
 
       if (total !== undefined && total !== null) {
         setAmount(String(total));
@@ -167,7 +157,6 @@ if (!response.ok) {
       setOcrMessage(
         "Receipt scanned successfully! Please verify the extracted details."
       );
-
     } catch (error) {
       console.error("Veryfi scanning error:", error);
 
@@ -181,11 +170,15 @@ if (!response.ok) {
     }
   };
 
-  // Save expense to Firestore.
+  // Submit expense first, then run anomaly analysis separately.
   const handleSubmit = async (
     event: FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
+
+    if (submitting) return;
+
+    setSubmitting(true);
 
     try {
       const user = auth.currentUser;
@@ -201,26 +194,80 @@ if (!response.ok) {
       }
 
       if (!profile.groupId) {
-  throw new Error(
-    "You are not assigned to an employee group. Please contact your admin."
-  );
-}
+        throw new Error(
+          "You are not assigned to an employee group. Please contact your admin."
+        );
+      }
 
-const expenseId = await addExpense({
-  title,
-  amount: Number(amount),
-  category,
-  date,
-  description,
-  companyId: profile.companyId,
-  userId: user.uid,
-  userName: profile.name,
-  groupId: profile.groupId,
-});
+      // Step 1: Save expense in Firestore.
+      const expenseId = await addExpense({
+        title,
+        amount: Number(amount),
+        category,
+        date,
+        description,
+        companyId: profile.companyId,
+        userId: user.uid,
+        userName: profile.name,
+        groupId: profile.groupId,
+      });
 
       console.log("Expense saved to Firestore:", expenseId);
-      alert("Expense submitted successfully!");
 
+      // Step 2: Run anomaly analysis.
+      // Failure here must never undo or block the saved expense.
+      let analysisMessage = "";
+
+      try {
+        const idToken = await user.getIdToken();
+
+        const analysisResponse = await fetch("/api/analyze-expense", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ expenseId }),
+        });
+
+        const analysisResult = await analysisResponse.json();
+
+        if (!analysisResponse.ok) {
+          throw new Error(
+            analysisResult.error || "Anomaly analysis failed."
+          );
+        }
+
+        if (analysisResult.anomaly?.status === "flagged") {
+          analysisMessage =
+            "\nAI has flagged this expense for manager and admin review.";
+        } else if (
+          analysisResult.anomaly?.status === "insufficient_data"
+        ) {
+          analysisMessage =
+            "\nAI analysis needs more historical expense data.";
+        } else {
+          analysisMessage = "\nAI analysis completed.";
+        }
+
+        console.log("Anomaly analysis:", analysisResult.anomaly);
+      } catch (analysisError) {
+        console.error("Anomaly analysis failed:", analysisError);
+
+        analysisMessage =
+          "\nExpense saved successfully, but AI analysis could not be completed.";
+      }
+
+      alert("Expense submitted successfully!" + analysisMessage);
+
+      // Clear form after successful submission.
+      setTitle("");
+      setAmount("");
+      setCategory("");
+      setDate("");
+      setDescription("");
+      setReceiptFile(null);
+      setOcrMessage("");
     } catch (error) {
       console.error("Error saving expense:", error);
 
@@ -229,14 +276,14 @@ const expenseId = await addExpense({
           ? error.message
           : "Unable to submit expense."
       );
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <AppLayout>
       <div className="mx-auto max-w-3xl space-y-6 p-8">
-
-        {/* Header */}
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="icon" type="button">
             <ArrowLeft className="h-5 w-5" />
@@ -253,7 +300,6 @@ const expenseId = await addExpense({
           </div>
         </div>
 
-        {/* Form */}
         <Card>
           <CardHeader>
             <CardTitle>Expense Details</CardTitle>
@@ -261,8 +307,6 @@ const expenseId = await addExpense({
 
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-6">
-
-              {/* Expense Title */}
               <div className="space-y-2">
                 <Label htmlFor="title">Expense Title</Label>
 
@@ -275,9 +319,7 @@ const expenseId = await addExpense({
                 />
               </div>
 
-              {/* Amount + Date */}
               <div className="grid gap-5 sm:grid-cols-2">
-
                 <div className="space-y-2">
                   <Label htmlFor="amount">Amount</Label>
 
@@ -304,10 +346,8 @@ const expenseId = await addExpense({
                     required
                   />
                 </div>
-
               </div>
 
-              {/* Category */}
               <div className="space-y-2">
                 <Label htmlFor="category">Category</Label>
 
@@ -328,7 +368,6 @@ const expenseId = await addExpense({
                 </select>
               </div>
 
-              {/* Description */}
               <div className="space-y-2">
                 <Label htmlFor="description">Description</Label>
 
@@ -342,7 +381,6 @@ const expenseId = await addExpense({
                 />
               </div>
 
-              {/* Receipt Upload */}
               <div className="space-y-3">
                 <label className="block text-sm font-medium">
                   Receipt / Bill
@@ -351,7 +389,7 @@ const expenseId = await addExpense({
                 <input
                   type="file"
                   accept="image/*,.pdf"
-                  disabled={scanning}
+                  disabled={scanning || submitting}
                   className="w-full rounded-lg border p-3 text-sm"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
@@ -381,17 +419,31 @@ const expenseId = await addExpense({
                 )}
               </div>
 
-              {/* Buttons */}
               <div className="flex justify-end gap-3 border-t pt-6">
-                <Button type="button" variant="outline">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => {
+                    setTitle("");
+                    setAmount("");
+                    setCategory("");
+                    setDate("");
+                    setDescription("");
+                    setReceiptFile(null);
+                    setOcrMessage("");
+                  }}
+                >
                   Cancel
                 </Button>
 
-                <Button type="submit" disabled={scanning}>
-                  Submit Expense
+                <Button
+                  type="submit"
+                  disabled={scanning || submitting}
+                >
+                  {submitting ? "Submitting..." : "Submit Expense"}
                 </Button>
               </div>
-
             </form>
           </CardContent>
         </Card>
