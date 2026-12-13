@@ -18,7 +18,6 @@ function AdminDashboard() {
         }
 
         const profile = await getUserProfile(user.uid);
-
         if (!profile) {
           return;
         }
