@@ -1,3 +1,4 @@
+
 import {
   LayoutDashboard,
   Receipt,
@@ -46,7 +47,7 @@ function AppSidebar() {
   const handleLogout = async () => {
     try {
       await logoutUser();
-      window.location.href = "/login";
+      window.location.replace("/");
     } catch (error) {
       console.error("Logout error:", error);
     }
@@ -54,7 +55,6 @@ function AppSidebar() {
 
   return (
     <aside className="flex h-screen w-64 flex-col border-r bg-white">
-
       <div className="flex h-16 items-center border-b px-6">
         <h1 className="text-lg font-semibold">
           Claimora
@@ -62,7 +62,6 @@ function AppSidebar() {
       </div>
 
       <nav className="flex-1 space-y-1 p-4">
-
         {navigationItems.map((item) => {
           const Icon = item.icon;
 
@@ -77,11 +76,9 @@ function AppSidebar() {
             </button>
           );
         })}
-
       </nav>
 
       <div className="border-t p-4">
-
         <button
           onClick={() => handleNavigation("/settings")}
           className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-gray-600 transition hover:bg-gray-100 hover:text-gray-900"
@@ -97,9 +94,7 @@ function AppSidebar() {
           <LogOut className="h-5 w-5" />
           Logout
         </button>
-
       </div>
-
     </aside>
   );
 }

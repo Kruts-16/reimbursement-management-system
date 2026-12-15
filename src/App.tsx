@@ -49,26 +49,29 @@ function App() {
     return () => unsubscribe();
   }, []);
 
-  // Public authentication routes.
+  // Public authentication routes
+  if (path === "/login") return <LoginPage />;
   if (path === "/register") return <RegisterCompanyPage />;
   if (path === "/manager-signup") return <ManagerSignupPage />;
   if (path === "/employee-signup") return <EmployeeSignupPage />;
-  if (path === "/login") return <LoginPage />;
 
+  // Wait for Firebase authentication
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2]">
-        <p className="text-sm text-gray-500">Preparing your Claimora workspace...</p>
+        <p className="text-sm text-gray-500">
+          Preparing your Claimora workspace...
+        </p>
       </div>
     );
   }
 
-  // Public homepage.
-  if (!role) {
+  // Public homepage after logout
+  if (!auth.currentUser) {
     return <LandingPage />;
   }
 
-  // Manager waiting for admin approval.
+  // Manager waiting for admin approval
   if (role === "pending_manager") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f7f7f2] p-6">
@@ -76,18 +79,20 @@ function App() {
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#e7f5ee] text-3xl text-[#159b86]">
             ✓
           </div>
+
           <h1 className="mt-6 text-2xl font-semibold text-[#173b43]">
             Registration submitted!
           </h1>
+
           <p className="mt-3 leading-7 text-gray-500">
             Your manager account is awaiting admin approval. You can access
             your manager workspace once your request is approved.
           </p>
+
           <button
             onClick={async () => {
               try {
                 await signOut(auth);
-                setRole(null);
                 window.location.replace("/");
               } catch (error) {
                 console.error("Logout error:", error);
@@ -102,32 +107,38 @@ function App() {
     );
   }
 
-  // Dashboard landing route.
+  // Dashboard
   if (path === "/" || path === "/dashboard") {
     if (role === "admin") return <AdminDashboard />;
     if (role === "manager") return <ApprovalsPage />;
     return <EmployeeDashboard />;
   }
 
+  // Admin employees
   if (path === "/employees" && role === "admin") {
     return <EmployeesPage />;
   }
 
+  // Expenses
   if (path === "/expenses") {
     if (role === "admin") return <ExpensesPage />;
     if (role === "manager") return <ApprovalsPage />;
     return <SubmitExpensePage />;
   }
 
+  // Approvals
   if (path === "/approvals" && (role === "admin" || role === "manager")) {
     return <ApprovalsPage />;
   }
 
+  // Reports
   if (path === "/reports") {
     return (
       <AppLayout>
         <div className="p-8">
-          <h1 className="text-3xl font-semibold text-gray-900">Reports</h1>
+          <h1 className="text-3xl font-semibold text-gray-900">
+            Reports
+          </h1>
           <p className="mt-2 text-gray-500">
             Reimbursement reports will appear here.
           </p>
@@ -136,8 +147,10 @@ function App() {
     );
   }
 
+  // Fallback dashboard
   if (role === "admin") return <AdminDashboard />;
   if (role === "manager") return <ApprovalsPage />;
+
   return <EmployeeDashboard />;
 }
 
