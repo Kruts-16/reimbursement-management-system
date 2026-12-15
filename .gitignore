@@ -26,3 +26,5 @@ dist-ssr
 .env
 .vercel
 .env*
+# Demo login credentials - never upload to GitHub
+demo-credentials.json

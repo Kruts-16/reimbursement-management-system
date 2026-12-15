@@ -193,56 +193,110 @@ export function analyzeAgainstHistory(candidate, history) {
   };
 }
 
-export function analyzeExpense(candidate, companyHistory) {
-  const companyResult = analyzeAgainstHistory(
-    candidate,
-    companyHistory
-  );
+function checkAmountAgainstHistory(candidate, history, scope) {
+  const amounts = history
+    .map((expense) => Number(expense.amount))
+    .filter((amount) => Number.isFinite(amount) && amount > 0);
 
+  if (amounts.length < 3) {
+    return {
+      status: "insufficient_data",
+      averageAmount: 0,
+      thresholdAmount: 0,
+      reason: null,
+    };
+  }
+
+  const averageAmount =
+    amounts.reduce((sum, amount) => sum + amount, 0) / amounts.length;
+
+  const thresholdAmount = Math.max(5000, averageAmount * 3);
+  const flagged = Number(candidate.amount) >= thresholdAmount;
+
+  return {
+    status: flagged ? "flagged" : "normal",
+    averageAmount: Math.round(averageAmount * 100) / 100,
+    thresholdAmount: Math.round(thresholdAmount * 100) / 100,
+    reason: flagged
+      ? `Expense amount ₹${candidate.amount} is at least 3 times the historical ${scope} average, and exceeds ₹5,000.`
+      : null,
+  };
+}
+
+
+export function analyzeExpense(candidate, companyHistory) {
   const employeeHistory = companyHistory.filter(
     (expense) => expense.userId === candidate.userId
   );
 
-  const employeeResult = analyzeAgainstHistory(
+  // Existing Isolation Forest analysis
+  const companyResult = analyzeAgainstHistory(candidate, companyHistory);
+  const employeeResult = analyzeAgainstHistory(candidate, employeeHistory);
+
+  // Additional historical amount comparisons
+  const companyAmountCheck = checkAmountAgainstHistory(
     candidate,
-    employeeHistory
+    companyHistory,
+    "company"
   );
 
-  const companyFlagged = companyResult.status === "flagged";
-  const employeeFlagged = employeeResult.status === "flagged";
+  const employeeAmountCheck = checkAmountAgainstHistory(
+    candidate,
+    employeeHistory,
+    "employee"
+  );
 
-  const status =
-    companyFlagged || employeeFlagged
-      ? "flagged"
-      : companyResult.status === "insufficient_data" &&
-          employeeResult.status === "insufficient_data"
-        ? "insufficient_data"
-        : "normal";
+  const amountFlagged =
+    companyAmountCheck.status === "flagged" ||
+    employeeAmountCheck.status === "flagged";
+
+  const isolationFlagged =
+    companyResult.status === "flagged" ||
+    employeeResult.status === "flagged";
+
+  const insufficient =
+    companyResult.status === "insufficient_data" &&
+    employeeResult.status === "insufficient_data" &&
+    companyAmountCheck.status === "insufficient_data" &&
+    employeeAmountCheck.status === "insufficient_data";
+
+  const status = isolationFlagged || amountFlagged
+    ? "flagged"
+    : insufficient
+      ? "insufficient_data"
+      : "normal";
+
+  const isolationScore = Math.max(
+    companyResult.score || 0,
+    employeeResult.score || 0
+  );
+
+  // 0.80 is a combined alert score, not the raw Isolation Forest score.
+  const score = amountFlagged
+    ? Math.max(isolationScore, 0.80)
+    : isolationScore;
 
   const reasons = [
-    ...(companyFlagged
-      ? companyResult.reasons.map((reason) => `Company pattern: ${reason}`)
-      : []),
-    ...(employeeFlagged
-      ? employeeResult.reasons.map((reason) => `Employee pattern: ${reason}`)
-      : []),
+    ...(companyResult.reasons || []),
+    ...(employeeResult.reasons || []),
+    ...(companyAmountCheck.reason ? [companyAmountCheck.reason] : []),
+    ...(employeeAmountCheck.reason ? [employeeAmountCheck.reason] : []),
   ];
 
   return {
     status,
-    score: Math.max(companyResult.score, employeeResult.score),
-    modelScope:
-      companyFlagged && employeeFlagged
-        ? "company_and_employee"
-        : companyFlagged
-          ? "company"
-          : employeeFlagged
-            ? "employee"
-            : "none",
-    reasons,
+    score,
+    isolationForestScore: isolationScore,
+    modelScope: "company_and_employee",
+    reasons: [...new Set(reasons)],
     company: companyResult,
     employee: employeeResult,
-    modelVersion: "isolation-forest-v1",
+    amountComparison: {
+      company: companyAmountCheck,
+      employee: employeeAmountCheck,
+    },
+    modelVersion: "isolation-forest-hybrid-v2",
     analyzedAt: new Date().toISOString(),
   };
 }
+
