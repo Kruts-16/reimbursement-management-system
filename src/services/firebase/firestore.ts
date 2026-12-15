@@ -1,3 +1,4 @@
+
 import {
   addDoc,
   collection,
@@ -9,11 +10,9 @@ import {
   query,
   where,
   updateDoc,
-  
 } from "firebase/firestore";
-import { auth } from "./config";
-import { db } from "./config";
 
+import { auth, db } from "./config";
 
 interface ExpenseData {
   title: string;
@@ -27,8 +26,23 @@ interface ExpenseData {
   groupId: string;
 }
 
+interface CompanyData {
+  name: string;
+  createdBy: string;
+}
+
+interface UserData {
+  name: string;
+  email: string;
+  role: string;
+  companyId: string;
+}
+
+// ------------------------------------
+// EXPENSE SUBMISSION
+// ------------------------------------
+
 export async function addExpense(expense: ExpenseData) {
-  // Find the employee's assigned group
   const groupRef = doc(db, "groups", expense.groupId);
   const groupSnap = await getDoc(groupRef);
 
@@ -50,8 +64,8 @@ export async function addExpense(expense: ExpenseData) {
     throw new Error("Please enter a valid expense amount.");
   }
 
-  // ₹5,000 and above requires admin approval
-  const requiresAdminApproval = expense.amount >= 5000;
+  // Only amounts ABOVE ₹5,000 require admin approval.
+  const requiresAdminApproval = expense.amount > 5000;
 
   const expenseRef = await addDoc(collection(db, "expenses"), {
     title: expense.title,
@@ -78,10 +92,9 @@ export async function addExpense(expense: ExpenseData) {
   return expenseRef.id;
 }
 
-interface CompanyData {
-  name: string;
-  createdBy: string;
-}
+// ------------------------------------
+// COMPANY MANAGEMENT
+// ------------------------------------
 
 export async function createCompany(
   companyId: string,
@@ -94,12 +107,9 @@ export async function createCompany(
   });
 }
 
-interface UserData {
-  name: string;
-  email: string;
-  role: string;
-  companyId: string;
-}
+// ------------------------------------
+// USER MANAGEMENT
+// ------------------------------------
 
 export async function createUserProfile(
   userId: string,
@@ -113,6 +123,7 @@ export async function createUserProfile(
     createdAt: serverTimestamp(),
   });
 }
+
 export async function getUserProfile(userId: string) {
   const userRef = doc(db, "users", userId);
   const userSnapshot = await getDoc(userRef);
@@ -123,6 +134,10 @@ export async function getUserProfile(userId: string) {
 
   return userSnapshot.data();
 }
+
+// ------------------------------------
+// ADMIN COMPANY STATISTICS
+// ------------------------------------
 
 export async function getCompanyStats(companyId: string) {
   const usersSnapshot = await getDocs(
@@ -140,35 +155,172 @@ export async function getCompanyStats(companyId: string) {
   );
 
   let employees = 0;
+  let managers = 0;
   let pendingExpenses = 0;
+  let pendingAdminApprovals = 0;
   let totalReimbursements = 0;
+  let totalExpenses = 0;
+  let flaggedExpenses = 0;
 
-  usersSnapshot.forEach((doc) => {
-    const user = doc.data();
+  usersSnapshot.forEach((userDoc) => {
+    const user = userDoc.data();
 
-    if (user.role === "employee" || user.role === "manager") {
-      employees++;
+    if (user.role === "employee") employees++;
+    if (user.role === "manager") managers++;
+  });
+
+  expensesSnapshot.forEach((expenseDoc) => {
+    const expense = expenseDoc.data();
+
+    totalExpenses++;
+
+    if (expense.status === "pending") {
+      pendingExpenses++;
+
+      if (expense.currentApproverRole === "admin") {
+        pendingAdminApprovals++;
+      }
+    }
+
+    if (expense.status === "approved") {
+      totalReimbursements += Number(expense.amount) || 0;
+    }
+
+    if (expense.anomaly?.status === "flagged") {
+      flaggedExpenses++;
     }
   });
 
-  expensesSnapshot.forEach((doc) => {
-    const expense = doc.data();
+  return {
+    employees,
+    managers,
+    pendingExpenses,
+    pendingAdminApprovals,
+    totalReimbursements,
+    totalExpenses,
+    flaggedExpenses,
+  };
+}
+
+// ------------------------------------
+// MANAGER STATISTICS
+// ------------------------------------
+
+export async function getManagerExpenses(managerId: string) {
+  const expensesQuery = query(
+    collection(db, "expenses"),
+    where("assignedManagerId", "==", managerId)
+  );
+
+  const snapshot = await getDocs(expensesQuery);
+
+  return snapshot.docs.map((expenseDoc) => ({
+    id: expenseDoc.id,
+    ...expenseDoc.data(),
+  }));
+}
+
+export async function getManagerStats(managerId: string) {
+  const expenses = await getManagerExpenses(managerId);
+
+  let totalExpenses = 0;
+  let pendingApprovals = 0;
+  let approvedExpenses = 0;
+  let rejectedExpenses = 0;
+  let totalApprovedAmount = 0;
+  let flaggedExpenses = 0;
+
+  expenses.forEach((expense: any) => {
+    totalExpenses++;
+
+    if (
+      expense.status === "pending" &&
+      expense.currentApproverRole === "manager"
+    ) {
+      pendingApprovals++;
+    }
+
+    if (expense.status === "approved") {
+      approvedExpenses++;
+      totalApprovedAmount += Number(expense.amount) || 0;
+    }
+
+    if (expense.status === "rejected") {
+      rejectedExpenses++;
+    }
+
+    if (expense.anomaly?.status === "flagged") {
+      flaggedExpenses++;
+    }
+  });
+
+  return {
+    totalExpenses,
+    pendingApprovals,
+    approvedExpenses,
+    rejectedExpenses,
+    totalApprovedAmount,
+    flaggedExpenses,
+  };
+}
+
+// ------------------------------------
+// EMPLOYEE STATISTICS
+// ------------------------------------
+
+export async function getEmployeeExpenses(userId: string) {
+  const expensesQuery = query(
+    collection(db, "expenses"),
+    where("userId", "==", userId)
+  );
+
+  const snapshot = await getDocs(expensesQuery);
+
+  return snapshot.docs.map((expenseDoc) => ({
+    id: expenseDoc.id,
+    ...expenseDoc.data(),
+  }));
+}
+
+export async function getEmployeeStats(userId: string) {
+  const expenses = await getEmployeeExpenses(userId);
+
+  let totalExpenses = 0;
+  let pendingExpenses = 0;
+  let approvedExpenses = 0;
+  let rejectedExpenses = 0;
+  let totalApprovedAmount = 0;
+
+  expenses.forEach((expense: any) => {
+    totalExpenses++;
 
     if (expense.status === "pending") {
       pendingExpenses++;
     }
 
     if (expense.status === "approved") {
-      totalReimbursements += Number(expense.amount) || 0;
+      approvedExpenses++;
+      totalApprovedAmount += Number(expense.amount) || 0;
+    }
+
+    if (expense.status === "rejected") {
+      rejectedExpenses++;
     }
   });
 
   return {
-    employees,
+    totalExpenses,
     pendingExpenses,
-    totalReimbursements,
+    approvedExpenses,
+    rejectedExpenses,
+    totalApprovedAmount,
   };
 }
+
+// ------------------------------------
+// COMPANY EXPENSE RETRIEVAL
+// ------------------------------------
+
 export async function getCompanyExpenses(companyId: string) {
   const expensesQuery = query(
     collection(db, "expenses"),
@@ -177,14 +329,15 @@ export async function getCompanyExpenses(companyId: string) {
 
   const snapshot = await getDocs(expensesQuery);
 
-  const expenses = snapshot.docs.map((expenseDoc) => ({
+  return snapshot.docs.map((expenseDoc) => ({
     id: expenseDoc.id,
     ...expenseDoc.data(),
   }));
-
-  return expenses;
 }
 
+// ------------------------------------
+// EXPENSE APPROVAL AND REJECTION
+// ------------------------------------
 
 export async function updateExpenseStatus(
   expenseId: string,
@@ -222,6 +375,7 @@ export async function updateExpenseStatus(
   const isManager = profile.role === "manager";
   const isAdmin = profile.role === "admin";
 
+  // REJECTION
   if (status === "rejected") {
     if (isManager) {
       if (
@@ -232,7 +386,9 @@ export async function updateExpenseStatus(
       }
     } else if (isAdmin) {
       if (expense.currentApproverRole !== "admin") {
-        throw new Error("This expense is not awaiting admin approval.");
+        throw new Error(
+          "This expense is not awaiting admin approval."
+        );
       }
     } else {
       throw new Error("You are not authorized to reject expenses.");
@@ -242,6 +398,7 @@ export async function updateExpenseStatus(
       status: "rejected",
       rejectedBy: user.uid,
       rejectedAt: serverTimestamp(),
+      currentApproverRole: null,
     });
 
     return;
@@ -251,7 +408,7 @@ export async function updateExpenseStatus(
     throw new Error("Invalid approval status.");
   }
 
-  // Manager approval
+  // MANAGER APPROVAL
   if (isManager) {
     if (
       expense.currentApproverRole !== "manager" ||
@@ -260,7 +417,8 @@ export async function updateExpenseStatus(
       throw new Error("This expense is not assigned to you.");
     }
 
-    const requiresAdminApproval = Number(expense.amount) >= 5000;
+    // Above ₹5,000 goes to admin after manager approval.
+    const requiresAdminApproval = Number(expense.amount) > 5000;
 
     if (requiresAdminApproval) {
       await updateDoc(expenseRef, {
@@ -270,6 +428,7 @@ export async function updateExpenseStatus(
         managerApprovedAt: serverTimestamp(),
       });
     } else {
+      // ₹5,000 and below is completed by manager.
       await updateDoc(expenseRef, {
         status: "approved",
         approvalLevel: 1,
@@ -283,10 +442,12 @@ export async function updateExpenseStatus(
     return;
   }
 
-  // Admin final approval
+  // ADMIN FINAL APPROVAL
   if (isAdmin) {
     if (expense.currentApproverRole !== "admin") {
-      throw new Error("This expense is not awaiting admin approval.");
+      throw new Error(
+        "This expense is not awaiting admin approval."
+      );
     }
 
     await updateDoc(expenseRef, {
@@ -304,11 +465,11 @@ export async function updateExpenseStatus(
   throw new Error("You are not authorized to approve expenses.");
 }
 
+// ------------------------------------
+// EMPLOYEE CREATION
+// ------------------------------------
 
-
-export async function createEmployee(
-  employee: UserData
-) {
+export async function createEmployee(employee: UserData) {
   const employeeRef = await addDoc(
     collection(db, "users"),
     {
@@ -322,6 +483,7 @@ export async function createEmployee(
 
   return employeeRef.id;
 }
+
 export async function getCompanyEmployees(companyId: string) {
   const employeesQuery = query(
     collection(db, "users"),
@@ -335,6 +497,10 @@ export async function getCompanyEmployees(companyId: string) {
     ...employeeDoc.data(),
   }));
 }
+
+// ------------------------------------
+// COMPANY SIGNUP CODE
+// ------------------------------------
 
 export async function getOrCreateCompanyCode(companyId: string) {
   const companyRef = doc(db, "companies", companyId);
@@ -379,6 +545,10 @@ export async function getCompanyBySignupCode(code: string) {
   };
 }
 
+// ------------------------------------
+// GROUP MANAGEMENT
+// ------------------------------------
+
 export async function createGroup(
   name: string,
   companyId: string,
@@ -417,6 +587,10 @@ export async function assignEmployeeToGroup(
   });
 }
 
+// ------------------------------------
+// MANAGER SIGNUP AND APPROVAL
+// ------------------------------------
+
 export async function createManagerRequest(
   userId: string,
   user: {
@@ -447,7 +621,9 @@ export async function approveManagerRequest(managerId: string) {
   const manager = managerSnap.data();
 
   if (manager.role !== "pending_manager") {
-    throw new Error("This account is not a pending manager request.");
+    throw new Error(
+      "This account is not a pending manager request."
+    );
   }
 
   await updateDoc(managerRef, {
@@ -457,6 +633,9 @@ export async function approveManagerRequest(managerId: string) {
   });
 }
 
+// ------------------------------------
+// REASSIGN GROUP MANAGER
+// ------------------------------------
 
 export async function reassignGroupManager(
   groupId: string,
@@ -494,7 +673,9 @@ export async function reassignGroupManager(
     managerProfile.role !== "manager" ||
     managerProfile.companyId !== adminProfile.companyId
   ) {
-    throw new Error("Please select a valid manager from your company.");
+    throw new Error(
+      "Please select a valid manager from your company."
+    );
   }
 
   await updateDoc(groupRef, {

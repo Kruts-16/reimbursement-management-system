@@ -1,14 +1,36 @@
 
-import { ArrowLeft } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock3,
+  FileText,
+  ScanLine,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
+
 import { auth } from "@/services/firebase/config";
 import { getUserProfile, addExpense } from "@/services/firebase/firestore";
 
 import AppLayout from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+
+type SubmissionResult = {
+  expenseId: string;
+  amount: number;
+  anomalyStatus: string;
+  analysisMessage: string;
+  notificationsCreated: number;
+};
 
 function SubmitExpensePage() {
   const [title, setTitle] = useState("");
@@ -21,6 +43,7 @@ function SubmitExpensePage() {
   const [scanning, setScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [ocrMessage, setOcrMessage] = useState("");
+  const [submission, setSubmission] = useState<SubmissionResult | null>(null);
 
   const readFileAsDataURL = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -100,7 +123,6 @@ function SubmitExpensePage() {
       });
 
       const responseText = await response.text();
-
       let result;
 
       try {
@@ -170,10 +192,7 @@ function SubmitExpensePage() {
     }
   };
 
-  // Submit expense first, then run anomaly analysis separately.
-  const handleSubmit = async (
-    event: FormEvent<HTMLFormElement>
-  ) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (submitting) return;
@@ -199,7 +218,7 @@ function SubmitExpensePage() {
         );
       }
 
-      // Step 1: Save expense in Firestore.
+      // Save the expense first.
       const expenseId = await addExpense({
         title,
         amount: Number(amount),
@@ -214,9 +233,11 @@ function SubmitExpensePage() {
 
       console.log("Expense saved to Firestore:", expenseId);
 
-      // Step 2: Run anomaly analysis.
-      // Failure here must never undo or block the saved expense.
-      let analysisMessage = "";
+      // Run anomaly analysis separately.
+      let anomalyStatus = "unavailable";
+      let analysisMessage =
+        "Your expense was saved, but AI analysis could not be completed.";
+      let notificationsCreated = 0;
 
       try {
         const idToken = await user.getIdToken();
@@ -238,36 +259,34 @@ function SubmitExpensePage() {
           );
         }
 
-        if (analysisResult.anomaly?.status === "flagged") {
+        anomalyStatus = analysisResult.anomaly?.status || "unavailable";
+        notificationsCreated =
+          analysisResult.notificationsCreated || 0;
+
+        if (anomalyStatus === "flagged") {
           analysisMessage =
-            "\nAI has flagged this expense for manager and admin review.";
-        } else if (
-          analysisResult.anomaly?.status === "insufficient_data"
-        ) {
+            "Unusual spending patterns were detected. Your expense has been submitted for human review.";
+        } else if (anomalyStatus === "insufficient_data") {
           analysisMessage =
-            "\nAI analysis needs more historical expense data.";
-        } else {
-          analysisMessage = "\nAI analysis completed.";
+            "Your expense was saved. More historical data is needed for reliable anomaly analysis.";
+        } else if (anomalyStatus === "normal") {
+          analysisMessage =
+            "Your expense was saved and AI analysis was completed.";
         }
 
-        console.log("Anomaly analysis:", analysisResult.anomaly);
+        console.log("Anomaly analysis:", analysisResult);
       } catch (analysisError) {
         console.error("Anomaly analysis failed:", analysisError);
-
-        analysisMessage =
-          "\nExpense saved successfully, but AI analysis could not be completed.";
       }
 
-      alert("Expense submitted successfully!" + analysisMessage);
-
-      // Clear form after successful submission.
-      setTitle("");
-      setAmount("");
-      setCategory("");
-      setDate("");
-      setDescription("");
-      setReceiptFile(null);
-      setOcrMessage("");
+      // Show the confirmation screen.
+      setSubmission({
+        expenseId,
+        amount: Number(amount),
+        anomalyStatus,
+        analysisMessage,
+        notificationsCreated,
+      });
     } catch (error) {
       console.error("Error saving expense:", error);
 
@@ -281,11 +300,129 @@ function SubmitExpensePage() {
     }
   };
 
+  // SUCCESS CONFIRMATION SCREEN
+  if (submission) {
+    return (
+      <AppLayout>
+        <div className="flex min-h-[75vh] items-center justify-center p-5">
+          <Card className="w-full max-w-xl overflow-hidden rounded-3xl border-0 shadow-xl">
+            <div className="bg-[#173b43] px-8 py-10 text-center text-white">
+              <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-white/15">
+                <CheckCircle2 size={43} className="text-[#a8e5c6]" />
+              </div>
+
+              <p className="mt-5 text-xs font-semibold uppercase tracking-[0.2em] text-[#a8e5c6]">
+                Submission complete
+              </p>
+
+              <h1 className="mt-3 text-3xl font-semibold">
+                Expense submitted!
+              </h1>
+
+              <p className="mt-3 text-sm text-white/70">
+                Your reimbursement request has been recorded successfully.
+              </p>
+            </div>
+
+            <CardContent className="space-y-6 p-7 sm:p-9">
+              <div className="rounded-2xl border bg-slate-50 p-5">
+                <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                  Expense reference
+                </p>
+                <p className="mt-2 break-all font-mono text-sm font-semibold text-[#173b43]">
+                  {submission.expenseId}
+                </p>
+
+                <div className="mt-5 flex items-center justify-between border-t pt-4">
+                  <span className="text-sm text-slate-500">
+                    Submitted amount
+                  </span>
+                  <span className="text-2xl font-bold text-[#173b43]">
+                    ₹{submission.amount.toLocaleString("en-IN")}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-2xl bg-[#eef7f1] p-4">
+                <Clock3 className="mt-0.5 shrink-0 text-[#168a78]" size={21} />
+                <div>
+                  <p className="font-semibold text-[#173b43]">
+                    Approval workflow
+                  </p>
+                  <p className="mt-1 text-sm leading-6 text-slate-600">
+                    Your request is pending review. You can track its progress
+                    from your employee dashboard.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-2xl border p-4">
+                {submission.anomalyStatus === "flagged" ? (
+                  <ShieldAlert className="mt-0.5 shrink-0 text-amber-600" size={21}/>
+                ) : (
+                  <Sparkles className="mt-0.5 shrink-0 text-[#168a78]" size={21}/>
+                )}
+
+                <div>
+                  <p className="font-semibold text-[#173b43]">
+                    AI expense analysis
+                  </p>
+                  <p className="mt-1 text-sm leading-6 text-slate-600">
+                    {submission.analysisMessage}
+                  </p>
+                  {submission.anomalyStatus === "flagged" && (
+                    <p className="mt-2 text-xs font-medium text-amber-700">
+                      Notifications created: {submission.notificationsCreated}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <Button
+                className="h-12 w-full rounded-xl bg-[#173b43] hover:bg-[#159b86]"
+                onClick={() => {
+                  window.location.href = "/dashboard";
+                }}
+              >
+                Go to my dashboard
+              </Button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmission(null);
+                  setTitle("");
+                  setAmount("");
+                  setCategory("");
+                  setDate("");
+                  setDescription("");
+                  setReceiptFile(null);
+                  setOcrMessage("");
+                }}
+                className="w-full text-sm font-medium text-slate-500 transition hover:text-[#159b86]"
+              >
+                Submit another expense
+              </button>
+            </CardContent>
+          </Card>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  // EXPENSE FORM
   return (
     <AppLayout>
-      <div className="mx-auto max-w-3xl space-y-6 p-8">
+      <div className="mx-auto max-w-3xl space-y-6 p-5 sm:p-8">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" type="button">
+          <Button
+            variant="ghost"
+            size="icon"
+            type="button"
+            onClick={() => {
+              window.location.href = "/dashboard";
+            }}
+          >
             <ArrowLeft className="h-5 w-5" />
           </Button>
 
@@ -293,14 +430,13 @@ function SubmitExpensePage() {
             <h1 className="text-2xl font-semibold tracking-tight text-gray-900">
               Submit Expense
             </h1>
-
             <p className="mt-1 text-sm text-gray-500">
               Submit a reimbursement request for an expense.
             </p>
           </div>
         </div>
 
-        <Card>
+        <Card className="rounded-2xl">
           <CardHeader>
             <CardTitle>Expense Details</CardTitle>
           </CardHeader>
@@ -309,7 +445,6 @@ function SubmitExpensePage() {
             <form onSubmit={handleSubmit} className="space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="title">Expense Title</Label>
-
                 <Input
                   id="title"
                   placeholder="e.g. Client Lunch"
@@ -321,12 +456,11 @@ function SubmitExpensePage() {
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="amount">Amount</Label>
-
+                  <Label htmlFor="amount">Amount (₹)</Label>
                   <Input
                     id="amount"
                     type="number"
-                    min="0"
+                    min="0.01"
                     step="0.01"
                     placeholder="e.g. 1850"
                     value={amount}
@@ -337,7 +471,6 @@ function SubmitExpensePage() {
 
                 <div className="space-y-2">
                   <Label htmlFor="date">Expense Date</Label>
-
                   <Input
                     id="date"
                     type="date"
@@ -350,7 +483,6 @@ function SubmitExpensePage() {
 
               <div className="space-y-2">
                 <Label htmlFor="category">Category</Label>
-
                 <select
                   id="category"
                   value={category}
@@ -370,7 +502,6 @@ function SubmitExpensePage() {
 
               <div className="space-y-2">
                 <Label htmlFor="description">Description</Label>
-
                 <textarea
                   id="description"
                   placeholder="Add some details about this expense..."
@@ -382,23 +513,33 @@ function SubmitExpensePage() {
               </div>
 
               <div className="space-y-3">
-                <label className="block text-sm font-medium">
-                  Receipt / Bill
-                </label>
+                <Label htmlFor="receipt">Receipt / Bill</Label>
 
-                <input
-                  type="file"
-                  accept="image/*,.pdf"
-                  disabled={scanning || submitting}
-                  className="w-full rounded-lg border p-3 text-sm"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5">
+                  <div className="flex items-center gap-3">
+                    <ScanLine className="text-[#159b86]" size={25}/>
+                    <div>
+                      <p className="text-sm font-semibold">AI receipt scanning</p>
+                      <p className="text-xs text-slate-500">
+                        Upload an image or PDF to extract expense details.
+                      </p>
+                    </div>
+                  </div>
 
-                    if (file) {
-                      void handleReceiptUpload(file);
-                    }
-                  }}
-                />
+                  <input
+                    id="receipt"
+                    type="file"
+                    accept="image/*,.pdf"
+                    disabled={scanning || submitting}
+                    className="mt-4 w-full rounded-lg border bg-white p-3 text-sm"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) {
+                        void handleReceiptUpload(file);
+                      }
+                    }}
+                  />
+                </div>
 
                 {scanning && (
                   <p className="text-sm text-blue-600">
@@ -407,13 +548,12 @@ function SubmitExpensePage() {
                 )}
 
                 {ocrMessage && (
-                  <p className="text-sm text-gray-600">
-                    {ocrMessage}
-                  </p>
+                  <p className="text-sm text-gray-600">{ocrMessage}</p>
                 )}
 
                 {receiptFile && (
-                  <p className="text-xs text-gray-500">
+                  <p className="flex items-center gap-2 text-xs text-gray-500">
+                    <FileText size={15}/>
                     Selected: {receiptFile.name}
                   </p>
                 )}
@@ -423,7 +563,7 @@ function SubmitExpensePage() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={submitting}
+                  disabled={submitting || scanning}
                   onClick={() => {
                     setTitle("");
                     setAmount("");
@@ -434,12 +574,13 @@ function SubmitExpensePage() {
                     setOcrMessage("");
                   }}
                 >
-                  Cancel
+                  Clear
                 </Button>
 
                 <Button
                   type="submit"
                   disabled={scanning || submitting}
+                  className="bg-[#173b43] hover:bg-[#159b86]"
                 >
                   {submitting ? "Submitting..." : "Submit Expense"}
                 </Button>

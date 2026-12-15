@@ -1,6 +1,12 @@
 
 import { useEffect, useState } from "react";
-import { Check, X, ClipboardCheck } from "lucide-react";
+import {
+  Check,
+  X,
+  ClipboardCheck,
+  AlertTriangle,
+  Clock3,
+} from "lucide-react";
 
 import AppLayout from "@/components/layout/AppLayout";
 import { auth } from "@/services/firebase/config";
@@ -8,6 +14,7 @@ import { auth } from "@/services/firebase/config";
 import {
   getUserProfile,
   getCompanyExpenses,
+  getManagerExpenses,
   updateExpenseStatus,
 } from "@/services/firebase/firestore";
 
@@ -33,6 +40,11 @@ interface Expense {
   totalApprovalLevels?: number;
   currentApproverRole?: string;
   assignedManagerId?: string;
+  anomaly?: {
+    status?: string;
+    score?: number;
+    reasons?: string[];
+  };
 }
 
 function ApprovalsPage() {
@@ -40,6 +52,7 @@ function ApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [role, setRole] = useState("");
 
   async function loadExpenses() {
     try {
@@ -51,7 +64,18 @@ function ApprovalsPage() {
 
       if (!profile) return;
 
-      const data = await getCompanyExpenses(profile.companyId);
+      setRole(profile.role);
+
+      let data: any[];
+
+      if (profile.role === "manager") {
+        data = await getManagerExpenses(user.uid);
+      } else if (profile.role === "admin") {
+        data = await getCompanyExpenses(profile.companyId);
+      } else {
+        setExpenses([]);
+        return;
+      }
 
       const pendingExpenses = (data as Expense[]).filter((expense) => {
         if (expense.status !== "pending") return false;
@@ -112,18 +136,45 @@ function ApprovalsPage() {
     }
   }
 
+  const flaggedCount = expenses.filter(
+    (expense) => expense.anomaly?.status === "flagged"
+  ).length;
+
   return (
     <AppLayout>
-      <div className="space-y-6 p-8">
-
+      <div className="space-y-6 p-5 sm:p-8">
         <div>
-          <h1 className="text-3xl font-semibold text-gray-900">
-            Approvals
+          <p className="text-sm font-medium uppercase tracking-wider text-[#159b86]">
+            {role === "admin" ? "Company review" : "Team review"}
+          </p>
+
+          <h1 className="mt-2 text-3xl font-semibold text-gray-900">
+            {role === "admin" ? "Admin Approvals" : "Manager Approvals"}
           </h1>
 
           <p className="mt-2 text-gray-500">
-            Review and manage pending reimbursement requests.
+            {role === "admin"
+              ? "Review expenses approved by managers that require final approval."
+              : "Review reimbursement requests submitted by employees in your assigned groups."}
           </p>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border bg-white p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-gray-500">Pending approvals</p>
+              <Clock3 className="text-amber-600" size={21} />
+            </div>
+            <p className="mt-3 text-3xl font-semibold">{expenses.length}</p>
+          </div>
+
+          <div className="rounded-2xl border bg-white p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-gray-500">Flagged expenses</p>
+              <AlertTriangle className="text-red-600" size={21} />
+            </div>
+            <p className="mt-3 text-3xl font-semibold">{flaggedCount}</p>
+          </div>
         </div>
 
         {message && (
@@ -132,9 +183,13 @@ function ApprovalsPage() {
           </div>
         )}
 
-        <Card>
+        <Card className="rounded-2xl">
           <CardHeader>
-            <CardTitle>Pending Requests</CardTitle>
+            <CardTitle>
+              {role === "admin"
+                ? "Awaiting Admin Decision"
+                : "Requests Assigned to You"}
+            </CardTitle>
           </CardHeader>
 
           <CardContent>
@@ -153,7 +208,7 @@ function ApprovalsPage() {
                 </h3>
 
                 <p className="mt-1 text-sm text-gray-500">
-                  New requests assigned to you will appear here.
+                  New requests awaiting your approval will appear here.
                 </p>
               </div>
             ) : (
@@ -161,10 +216,9 @@ function ApprovalsPage() {
                 {expenses.map((expense) => (
                   <div
                     key={expense.id}
-                    className="rounded-xl border p-5"
+                    className="rounded-xl border p-5 transition hover:shadow-sm"
                   >
                     <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-
                       <div className="space-y-2">
                         <div>
                           <h3 className="font-semibold text-gray-900">
@@ -188,15 +242,47 @@ function ApprovalsPage() {
                         )}
 
                         <p className="text-sm font-medium text-blue-600">
-                          {Number(expense.amount) >= 5000
+                          {Number(expense.amount) > 5000
                             ? "Manager + Admin approval"
                             : "Manager approval only"}
                         </p>
+
+                        <div>
+                          <span
+                            className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${
+                              expense.anomaly?.status === "flagged"
+                                ? "bg-red-100 text-red-700"
+                                : expense.anomaly?.status === "normal"
+                                ? "bg-green-100 text-green-700"
+                                : "bg-gray-100 text-gray-600"
+                            }`}
+                          >
+                            {expense.anomaly?.status === "flagged"
+                              ? "Needs review"
+                              : expense.anomaly?.status === "normal"
+                              ? "AI: Normal"
+                              : "AI: Not analysed"}
+                          </span>
+                        </div>
+
+                        {expense.anomaly?.status === "flagged" &&
+                          expense.anomaly.reasons &&
+                          expense.anomaly.reasons.length > 0 && (
+                            <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                              <p className="mb-1 flex items-center gap-2 font-semibold">
+                                <AlertTriangle size={15} />
+                                Unusual spending detected
+                              </p>
+                              {expense.anomaly.reasons.map((reason, index) => (
+                                <p key={index}>• {reason}</p>
+                              ))}
+                            </div>
+                          )}
                       </div>
 
                       <div className="flex flex-col items-start gap-3 md:items-end">
                         <p className="text-xl font-semibold text-gray-900">
-                          ₹{expense.amount.toLocaleString("en-IN")}
+                          ₹{Number(expense.amount).toLocaleString("en-IN")}
                         </p>
 
                         <div className="flex gap-2">
@@ -216,6 +302,7 @@ function ApprovalsPage() {
                             onClick={() =>
                               handleStatusUpdate(expense.id, "approved")
                             }
+                            className="bg-[#173b43] hover:bg-[#159b86]"
                           >
                             <Check className="mr-2 h-4 w-4" />
                             {updatingId === expense.id
@@ -224,7 +311,6 @@ function ApprovalsPage() {
                           </Button>
                         </div>
                       </div>
-
                     </div>
                   </div>
                 ))}
