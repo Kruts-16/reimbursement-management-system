@@ -1,4 +1,3 @@
-
 import {
   ArrowRight,
   ScanLine,
@@ -12,6 +11,7 @@ import {
   UserRound,
   Layers3,
   Sparkles,
+  ChevronDown,
 } from "lucide-react";
 
 const goTo = (path: string) => {
@@ -22,32 +22,80 @@ function LandingPage() {
   return (
     <main className="min-h-screen overflow-hidden bg-[#f7f7f2] text-[#172d36]">
       {/* NAVBAR */}
-      <nav className="relative z-20 mx-auto flex max-w-[1440px] items-center justify-between px-6 py-6 lg:px-14">
-        <a href="/" className="text-3xl font-bold tracking-tight">
-          claimora<span className="text-[#159b86]">.</span>
-        </a>
+      {/* NAVBAR */}
+<nav className="relative z-20 mx-auto flex max-w-[1440px] items-center justify-between px-6 py-6 lg:px-14">
+  <a href="/" className="text-3xl font-bold tracking-tight">
+    claimora<span className="text-[#159b86]">.</span>
+  </a>
 
-        <div className="hidden items-center gap-9 text-sm font-medium text-slate-600 md:flex">
-          <a href="#features" className="transition hover:text-[#159b86]">Features</a>
-          <a href="#workflow" className="transition hover:text-[#159b86]">How it works</a>
-          <a href="#roles" className="transition hover:text-[#159b86]">Who it's for</a>
-        </div>
+  <div className="hidden items-center gap-9 text-sm font-medium text-slate-600 md:flex">
+    <a href="#features" className="transition hover:text-[#159b86]">Features</a>
+    <a href="#workflow" className="transition hover:text-[#159b86]">How it works</a>
+    <a href="#roles" className="transition hover:text-[#159b86]">Who it's for</a>
+  </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => goTo("/login")}
-            className="hidden rounded-full px-5 py-3 text-sm font-semibold transition hover:bg-white md:block"
-          >
-            Log in
-          </button>
-          <button
-            onClick={() => goTo("/register")}
-            className="rounded-full bg-[#173b43] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#173b43]/10 transition hover:-translate-y-0.5 hover:bg-[#159b86]"
-          >
-            Get started <ArrowRight className="ml-2 inline" size={16}/>
-          </button>
-        </div>
-      </nav>
+  <div className="flex items-center gap-3">
+    <button
+      onClick={() => goTo("/login")}
+      className="rounded-full px-4 py-3 text-sm font-semibold transition hover:bg-white"
+    >
+      Log in
+    </button>
+
+    {/* SIGN UP DROPDOWN */}
+    <details className="group relative">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-full border border-[#d6dfda] bg-white px-5 py-3 text-sm font-semibold transition hover:border-[#159b86] hover:text-[#159b86]">
+        Sign up
+        <ChevronDown
+          size={16}
+          className="transition-transform group-open:rotate-180"
+        />
+      </summary>
+
+      <div className="absolute right-0 top-full z-50 mt-3 w-64 overflow-hidden rounded-2xl border border-[#e5eae4] bg-white p-2 shadow-xl">
+        <button
+          onClick={() => goTo("/register")}
+          className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-[#eaf5ef]"
+        >
+          <Building2 size={20} className="text-[#159b86]" />
+          <div>
+            <p className="text-sm font-semibold text-[#172d36]">Admin</p>
+            <p className="text-xs text-slate-500">Create a company account</p>
+          </div>
+        </button>
+
+        <button
+          onClick={() => goTo("/employee-signup")}
+          className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-[#eaf5ef]"
+        >
+          <UserRound size={20} className="text-[#159b86]" />
+          <div>
+            <p className="text-sm font-semibold text-[#172d36]">Employee</p>
+            <p className="text-xs text-slate-500">Request access or sign up</p>
+          </div>
+        </button>
+
+        <button
+          onClick={() => goTo("/manager-signup")}
+          className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-[#eaf5ef]"
+        >
+          <Users size={20} className="text-[#159b86]" />
+          <div>
+            <p className="text-sm font-semibold text-[#172d36]">Manager</p>
+            <p className="text-xs text-slate-500">Register as a manager</p>
+          </div>
+        </button>
+      </div>
+    </details>
+
+    <button
+      onClick={() => goTo("/register")}
+      className="rounded-full bg-[#173b43] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#173b43]/10 transition hover:-translate-y-0.5 hover:bg-[#159b86]"
+    >
+      Get started <ArrowRight className="ml-2 inline" size={16}/>
+    </button>
+  </div>
+</nav>
 
       {/* HERO */}
       <section className="relative mx-auto grid max-w-[1440px] items-center gap-12 px-6 pb-24 pt-12 lg:grid-cols-[1.02fr_0.98fr] lg:px-14 lg:pb-32 lg:pt-20">
