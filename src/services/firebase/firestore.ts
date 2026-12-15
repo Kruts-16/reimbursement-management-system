@@ -683,3 +683,50 @@ export async function reassignGroupManager(
     updatedAt: serverTimestamp(),
   });
 }
+// ------------------------------------
+// EMPLOYEE JOIN REQUESTS
+// ------------------------------------
+
+export interface JoinRequest {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  status: "pending" | "invited" | "completed";
+  createdAt?: any;
+}
+
+export async function createJoinRequest(data: {
+  name: string;
+  email: string;
+  phone: string;
+}) {
+  const requestRef = await addDoc(collection(db, "joinRequests"), {
+    name: data.name.trim(),
+    email: data.email.trim().toLowerCase(),
+    phone: data.phone.replace(/\D/g, ""),
+    status: "pending",
+    createdAt: serverTimestamp(),
+  });
+
+  return requestRef.id;
+}
+
+export async function getJoinRequests() {
+  const snapshot = await getDocs(collection(db, "joinRequests"));
+
+  return snapshot.docs.map((requestDoc) => ({
+    id: requestDoc.id,
+    ...requestDoc.data(),
+  })) as JoinRequest[];
+}
+
+export async function updateJoinRequestStatus(
+  requestId: string,
+  status: "invited" | "completed"
+) {
+  await updateDoc(doc(db, "joinRequests", requestId), {
+    status,
+    updatedAt: serverTimestamp(),
+  });
+}

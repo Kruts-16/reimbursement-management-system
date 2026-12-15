@@ -1,6 +1,5 @@
-
 import { useEffect, useState } from "react";
-import { Plus, Users, CheckCircle } from "lucide-react";
+import { Plus, Users, CheckCircle, MessageCircle } from "lucide-react";
 
 import AppLayout from "@/components/layout/AppLayout";
 import { auth } from "@/services/firebase/config";
@@ -14,8 +13,12 @@ import {
   getCompanyGroups,
   assignEmployeeToGroup,
   approveManagerRequest,
+  getJoinRequests,
+  updateJoinRequestStatus,
   reassignGroupManager,
 } from "@/services/firebase/firestore";
+
+import type { JoinRequest } from "@/services/firebase/firestore";
 
 import {
   Card,
@@ -58,14 +61,15 @@ function EmployeesPage() {
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [groups, setGroups] = useState<EmployeeGroup[]>([]);
-
-  const [loading, setLoading] = useState(false);
-  const [loadingEmployees, setLoadingEmployees] = useState(true);
-  const [message, setMessage] = useState("");
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
 
   const [selectedManagers, setSelectedManagers] = useState<
     Record<string, string>
   >({});
+
+  const [loading, setLoading] = useState(false);
+  const [loadingEmployees, setLoadingEmployees] = useState(true);
+  const [message, setMessage] = useState("");
 
   async function loadEmployees() {
     try {
@@ -82,11 +86,35 @@ function EmployeesPage() {
       const employeeData = await getCompanyEmployees(profile.companyId);
       setEmployees(employeeData as Employee[]);
 
-      const groupData = await getCompanyGroups(profile.companyId);
-      setGroups(groupData as EmployeeGroup[]);
+      try {
+        const groupData = await getCompanyGroups(profile.companyId);
+        setGroups(groupData as EmployeeGroup[]);
+      } catch (error) {
+        console.error("Error loading groups:", error);
+        setGroups([]);
+      }
 
-      const code = await getOrCreateCompanyCode(profile.companyId);
-      setCompanyCode(code);
+      try {
+        const code = await getOrCreateCompanyCode(profile.companyId);
+        setCompanyCode(code);
+      } catch (error) {
+        console.error("Error loading company code:", error);
+      }
+
+      try {
+        const requests = await getJoinRequests();
+
+        setJoinRequests(
+          requests.sort((a, b) => {
+            const dateA = a.createdAt?.seconds || 0;
+            const dateB = b.createdAt?.seconds || 0;
+            return dateB - dateA;
+          })
+        );
+      } catch (error) {
+        console.error("Error loading employee requests:", error);
+        setJoinRequests([]);
+      }
     } catch (error) {
       console.error("Error loading employees:", error);
     } finally {
@@ -106,12 +134,64 @@ function EmployeesPage() {
     (employee) => employee.role === "manager"
   );
 
-  const availableManagers = managers;
+  const availableManagers = managers.filter(
+    (manager) =>
+      !groups.some((group) => group.managerId === manager.id)
+  );
 
   const availableEmployees = employees.filter(
     (employee) =>
       employee.role === "employee" && !employee.groupId
   );
+
+  async function handleSendInvitation(request: JoinRequest) {
+    try {
+      if (!companyCode) {
+        throw new Error("Company signup code is not available.");
+      }
+
+      const phone = request.phone.replace(/\D/g, "");
+
+      if (!phone || phone.length < 10) {
+        throw new Error(
+          "Invalid phone number. Include the country code, for example 919876543210."
+        );
+      }
+
+      const invitationMessage = `Hello ${request.name},
+
+Your request to join Claimora has been received!
+
+Your company signup code is: ${companyCode}
+
+Complete your registration here:
+https://claimora-xi.vercel.app/employee-signup
+
+Please use this code while creating your employee account.`;
+
+      const whatsappUrl = `https://wa.me/${phone}?text=${encodeURIComponent(
+        invitationMessage
+      )}`;
+
+      window.open(whatsappUrl, "_blank");
+
+      await updateJoinRequestStatus(request.id, "invited");
+
+      setMessage(
+        "WhatsApp invitation prepared for " + request.name + "."
+      );
+
+      await loadEmployees();
+    } catch (error) {
+      console.error("Invitation error:", error);
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not prepare WhatsApp invitation."
+      );
+    }
+  }
 
   async function handleApproveManager(managerId: string) {
     try {
@@ -193,11 +273,7 @@ function EmployeesPage() {
       await loadEmployees();
     } catch (error) {
       console.error(error);
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not create group. Please try again."
-      );
+      setMessage("Could not create group. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -225,24 +301,21 @@ function EmployeesPage() {
       await loadEmployees();
     } catch (error) {
       console.error(error);
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not assign employee. Please try again."
-      );
+      setMessage("Could not assign employee. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   async function handleReassignManager(groupId: string) {
+    const newManagerId = selectedManagers[groupId];
+
+    if (!newManagerId) {
+      setMessage("Please select a manager.");
+      return;
+    }
+
     try {
-      const newManagerId = selectedManagers[groupId];
-
-      if (!newManagerId) {
-        throw new Error("Please select a manager.");
-      }
-
       setLoading(true);
       setMessage("");
 
@@ -250,33 +323,25 @@ function EmployeesPage() {
 
       setMessage("Group manager reassigned successfully!");
 
-      await loadEmployees();
-
       setSelectedManagers((previous) => ({
         ...previous,
-        [groupId]: newManagerId,
+        [groupId]: "",
       }));
-    } catch (error) {
-      console.error("Manager reassignment error:", error);
 
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not reassign manager."
-      );
+      await loadEmployees();
+    } catch (error) {
+      console.error(error);
+      setMessage("Could not reassign manager. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   function getManagerName(managerId: string) {
-    const manager = employees.find(
-      (employee) => employee.id === managerId
+    return (
+      employees.find((employee) => employee.id === managerId)?.name ||
+      "Manager not found"
     );
-
-    return manager
-      ? `${manager.name} (${manager.email})`
-      : "Manager not found";
   }
 
   return (
@@ -297,7 +362,6 @@ function EmployeesPage() {
             </span>
 
             <button
-              type="button"
               className="rounded-lg border px-3 py-2 text-sm"
               onClick={() => navigator.clipboard.writeText(companyCode)}
               disabled={!companyCode}
@@ -317,6 +381,80 @@ function EmployeesPage() {
             Manage employees, managers and employee groups.
           </p>
         </div>
+
+        {/* Employee Login Requests */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <MessageCircle className="h-5 w-5" />
+              Employee Login Requests
+
+              <span className="rounded-full bg-amber-100 px-2 py-1 text-xs text-amber-700">
+                {joinRequests.filter((r) => r.status === "pending").length} Pending
+              </span>
+            </CardTitle>
+          </CardHeader>
+
+          <CardContent>
+            {joinRequests.length === 0 ? (
+              <p className="py-6 text-center text-sm text-gray-500">
+                No employee access requests yet.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {joinRequests.map((request) => (
+                  <div
+                    key={request.id}
+                    className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <p className="font-semibold text-gray-900">
+                        {request.name}
+                      </p>
+
+                      <p className="text-sm text-gray-500">
+                        {request.email}
+                      </p>
+
+                      <p className="text-sm text-gray-500">
+                        Phone: {request.phone}
+                      </p>
+
+                      <span
+                        className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-medium ${
+                          request.status === "completed"
+                            ? "bg-green-100 text-green-700"
+                            : request.status === "invited"
+                            ? "bg-blue-100 text-blue-700"
+                            : "bg-yellow-100 text-yellow-700"
+                        }`}
+                      >
+                        {request.status === "completed"
+                          ? "Completed"
+                          : request.status === "invited"
+                          ? "Invitation prepared"
+                          : "Pending"}
+                      </span>
+                    </div>
+
+                    {request.status !== "completed" && (
+                      <Button
+                        disabled={loading || !companyCode}
+                        onClick={() => handleSendInvitation(request)}
+                      >
+                        <MessageCircle className="mr-2 h-4 w-4" />
+
+                        {request.status === "invited"
+                          ? "Send Again"
+                          : "Send WhatsApp Invitation"}
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* Pending Manager Requests */}
         <Card>
@@ -445,16 +583,16 @@ function EmployeesPage() {
 
                   {availableManagers.map((manager) => (
                     <option key={manager.id} value={manager.id}>
-                      {manager.name} ({manager.email})
+                      {manager.name}
                     </option>
                   ))}
                 </select>
 
-               {availableManagers.length === 0 && (
-  <p className="text-xs text-gray-500">
-    No approved managers available. Approve a manager first.
-  </p>
-)}
+                {availableManagers.length === 0 && (
+                  <p className="text-xs text-gray-500">
+                    No unassigned managers available.
+                  </p>
+                )}
               </div>
 
               <Button
@@ -487,7 +625,7 @@ function EmployeesPage() {
 
                   {availableEmployees.map((employee) => (
                     <option key={employee.id} value={employee.id}>
-                      {employee.name} ({employee.email})
+                      {employee.name}
                     </option>
                   ))}
                 </select>
@@ -545,67 +683,59 @@ function EmployeesPage() {
               </p>
             ) : (
               <div className="space-y-3">
-                {groups.map((group) => {
-                  const eligibleManagers = managers.filter(
-                    (manager) =>
-                      !groups.some(
-                        (otherGroup) =>
-                          otherGroup.id !== group.id &&
-                          otherGroup.managerId === manager.id
-                      )
-                  );
+                {groups.map((group) => (
+                  <div key={group.id} className="rounded-lg border p-4">
+                    <h3 className="font-semibold">{group.name}</h3>
 
-                  return (
-                    <div key={group.id} className="rounded-lg border p-4">
-                      <h3 className="font-semibold">{group.name}</h3>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Manager: {getManagerName(group.managerId)}
+                    </p>
 
-                      <p className="mt-1 text-sm text-gray-500">
-                        Current Manager: {getManagerName(group.managerId)}
-                      </p>
+                    <p className="mt-2 text-sm text-gray-600">
+                      Employees:{" "}
+                      {employees
+                        .filter((employee) => employee.groupId === group.id)
+                        .map((employee) => employee.name)
+                        .join(", ") || "No employees assigned"}
+                    </p>
 
-                      <p className="mt-2 text-sm text-gray-600">
-                        Employees:{" "}
-                        {employees
-                          .filter((employee) => employee.groupId === group.id)
-                          .map((employee) => employee.name)
-                          .join(", ") || "No employees assigned"}
-                      </p>
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <select
+                        value={selectedManagers[group.id] || ""}
+                        onChange={(e) =>
+                          setSelectedManagers((previous) => ({
+                            ...previous,
+                            [group.id]: e.target.value,
+                          }))
+                        }
+                        className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                      >
+                        <option value="">Select new manager</option>
 
-                      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-                        <select
-                          value={
-                            selectedManagers[group.id] || group.managerId
-                          }
-                          onChange={(e) =>
-                            setSelectedManagers((previous) => ({
-                              ...previous,
-                              [group.id]: e.target.value,
-                            }))
-                          }
-                          className="h-10 rounded-md border px-3 text-sm"
-                        >
-                          {eligibleManagers.map((manager) => (
+                        {managers
+                          .filter(
+                            (manager) => manager.id !== group.managerId
+                          )
+                          .map((manager) => (
                             <option key={manager.id} value={manager.id}>
-                              {manager.name} ({manager.email})
+                              {manager.name}
                             </option>
                           ))}
-                        </select>
+                      </select>
 
-                        <Button
-                          type="button"
-                          disabled={
-                            loading ||
-                            !selectedManagers[group.id] ||
-                            selectedManagers[group.id] === group.managerId
-                          }
-                          onClick={() => handleReassignManager(group.id)}
-                        >
-                          Change Manager
-                        </Button>
-                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={
+                          loading || !selectedManagers[group.id]
+                        }
+                        onClick={() => handleReassignManager(group.id)}
+                      >
+                        Reassign Manager
+                      </Button>
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
           </CardContent>
@@ -641,7 +771,10 @@ function EmployeesPage() {
 
                   <tbody>
                     {employees.map((employee) => (
-                      <tr key={employee.id} className="border-b last:border-0">
+                      <tr
+                        key={employee.id}
+                        className="border-b last:border-0"
+                      >
                         <td className="px-4 py-4 font-medium">
                           {employee.name}
                         </td>
@@ -655,8 +788,9 @@ function EmployeesPage() {
                         </td>
 
                         <td className="px-4 py-4 text-gray-600">
-                          {groups.find((group) => group.id === employee.groupId)
-                            ?.name || "Not assigned"}
+                          {groups.find(
+                            (group) => group.id === employee.groupId
+                          )?.name || "Not assigned"}
                         </td>
                       </tr>
                     ))}
